@@ -28,6 +28,8 @@ except ImportError:
     HAS_TORCH = False
 
 DATA_SOURCE = {'type': 'babelbrain_store', 'bucket_hz': 250000}
+# The stand-in's seed model init:0 at 250 kHz, the same with torch 2.0 and 2.15 and on AVX2 and plain code
+INIT_0_DIGEST = '151ab71e562061dfeab4f422fe587724a74264fd5ebfdf4f16fe4d6c5b9fe6f9'
 
 
 def make_run(run_id=1, role='coordinator', current_round=1, total_round=3, **config):
@@ -204,6 +206,17 @@ class GlobalModelTest(FnoTaskTestCase):
             for bad in ('../seeds/tayeb-250k-v1', '/etc/passwd'):
                 self.assertFalse(BabelBrainFno(
                     make_run(seed_model_version=bad)).prepare_data())
+
+    def test_random_seed_model_is_the_same_on_every_computer(self):
+        # CI runs this on Windows, macOS and Linux, and every site must reach this digest
+        task = BabelBrainFno(make_run())
+        default = torch.get_default_dtype()
+        arrays, meta = task._seed_global()
+        self.assertEqual(W.digest(arrays), INIT_0_DIGEST)
+        self.assertEqual(meta['model_version'], 'init:0')
+        self.assertIs(torch.get_default_dtype(), default)
+        reference, _ = task._fresh_arrays()
+        W.check_compatible(reference, arrays, 'seed model')
 
     def test_validate_fetches_and_checks_the_previous_global_model(self):
         co = self.trained_site(1)

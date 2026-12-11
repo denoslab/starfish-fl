@@ -163,12 +163,33 @@ class BabelBrainFno(AbstractTask):
         model = self.package().build_model(self.bucket_hz())
         return W.state_to_arrays(model.state_dict())
 
+    def _seed_arrays(self, seed):
+        """
+        ``(arrays, complex_keys)`` of the random seed model ``init:<seed>``, the same on every computer.
+
+        PyTorch draws float32 random numbers through code that depends on the
+        processor, and one seed gave other weights under AVX2 than under plain
+        code, and others again on a Windows PC. Its float64 draws agree, so the
+        model is built in float64 and each array is rounded to the dtype a
+        normal build has.
+        """
+        import torch
+        default = torch.get_default_dtype()
+        torch.manual_seed(seed)
+        torch.set_default_dtype(torch.float64)
+        try:
+            model = self.package().build_model(self.bucket_hz())
+        finally:
+            torch.set_default_dtype(default)
+        arrays, complex_keys = W.state_to_arrays(model.state_dict())
+        reference, _ = self._fresh_arrays()
+        return {name: arr.astype(reference[name].dtype) if name in reference else arr
+                for name, arr in arrays.items()}, complex_keys
+
     def _seed_global(self):
         version = self._config().get('seed_model_version', DEFAULT_SEED_MODEL)
         if version.startswith('init:'):
-            import torch
-            torch.manual_seed(int(version[len('init:'):]))
-            arrays, complex_keys = self._fresh_arrays()
+            arrays, complex_keys = self._seed_arrays(int(version[len('init:'):]))
             return arrays, {'model_version': version, 'complex_keys': complex_keys}
         # A pretrained seed from this site's own folder, never a path from config
         if not _SEED_NAME.match(version):
